@@ -117,6 +117,43 @@ fn test_probe(path: &Path) -> Result<Audio, String> {
 }
 
 #[test]
+fn starts_a_library_from_the_empty_index_written_by_apple() {
+    let fixture = Fixture::new();
+    // An actual A1373 with zero indexed tracks uses a 64-byte root and an
+    // empty 68-byte playlist header. The track table is absent.
+    let mut empty = vec![0; 132];
+    empty[..4].copy_from_slice(b"bdhs");
+    empty[64..68].copy_from_slice(b"hphs");
+    empty[29] = 1;
+    for (offset, value) in [(4, 0x02010001), (8, 64), (40, 64), (68, 68)] {
+        write_word(&mut empty, offset, value);
+    }
+    for pos in [76, 84, 92, 100, 108] {
+        write_word(&mut empty, pos, u32::MAX);
+    }
+    fs::write(fixture.volume.join(SD), &empty).unwrap();
+    fs::remove_file(fixture.volume.join(STATS)).unwrap();
+    fixture.prepare().unwrap();
+    assert_eq!(fixture.read(SD), empty);
+
+    assert_eq!(
+        fixture
+            .run(&[fixture.add("first.mp3", b"first track")])
+            .added,
+        1
+    );
+    fixture.prepare().unwrap();
+    let sd = fixture.read(SD);
+    assert_eq!(sd[29], 1);
+    assert_eq!(track_records(&sd).len(), 1);
+    let playlists = playlist_records(&sd);
+    assert_eq!(playlists.len(), 1);
+    assert_eq!(word(playlists[0], 24), 1);
+    assert_eq!(word(playlists[0], 44), 0);
+    assert_eq!(fixture.read(OLD_PATHS[0]), b"one original song");
+}
+
+#[test]
 fn recursive_import_appends_in_order_and_preserves_existing_music_and_announcements() {
     let fixture = Fixture::new();
     fixture.add("album/disc 1/10.mp3", b"track ten");

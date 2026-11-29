@@ -338,13 +338,8 @@ fn parse_track(info: &str) -> io::Result<(&str, u64)> {
 }
 
 fn compatible_stats(databases: &Databases, stats: Option<&[u8]>) -> bool {
-    match (databases.stats.as_deref(), stats) {
-        (None, None) => true,
-        (Some(expected), Some(actual)) => {
-            expected == actual || Shuffle::read(&databases.sd, Some(actual)).is_ok()
-        }
-        _ => false,
-    }
+    databases.stats.as_deref() == stats
+        || stats.is_some_and(|stats| Shuffle::read(&databases.sd, Some(stats)).is_ok())
 }
 
 fn restore(volume: &Volume, destination: &str, name: &str, data: Option<&[u8]>) -> io::Result<()> {

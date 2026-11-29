@@ -86,11 +86,25 @@ impl Shuffle {
     pub(crate) fn read(sd: &[u8], stats: Option<&[u8]>) -> io::Result<Self> {
         let root_len = number(sd, 8)?;
         let playlist_offset = number(sd, 40)?;
-        if !sd.starts_with(b"bdhs") || root_len != 64 || number(sd, 36)? != root_len {
+        if !sd.starts_with(b"bdhs") || root_len != 64 {
             return Err(malformed());
         }
-        let (track_header, tracks) = section(sd, root_len, b"hths", b"rths", 340, playlist_offset)?;
-        let (playlist_header, playlists) =
+        let track_offset = number(sd, 36)?;
+        // Apple writes no track header or master playlist when the library is empty.
+        let empty = track_offset == 0
+            && playlist_offset == root_len
+            && number(sd, 12)? == 0
+            && number(sd, 16)? == 0;
+        let (track_header, tracks) = if empty {
+            let mut header = vec![0; 20];
+            header[..4].copy_from_slice(b"hths");
+            (header, Vec::new())
+        } else if track_offset == root_len {
+            section(sd, track_offset, b"hths", b"rths", 340, playlist_offset)?
+        } else {
+            return Err(malformed());
+        };
+        let (mut playlist_header, mut playlists) =
             section(sd, playlist_offset, b"hphs", b"lphs", 44, sd.len())?;
         if number(sd, 12)? != tracks.len()
             || number(sd, 16)? != playlists.len()
@@ -118,11 +132,27 @@ impl Shuffle {
             }
         }
 
+        let mut root = sd[..root_len].to_vec();
+        if empty {
+            let mut playlist = vec![0; 44];
+            playlist[..4].copy_from_slice(b"lphs");
+            set(&mut playlist, 4, 44)?;
+            set(&mut playlist, 24, 1)?;
+            set(&mut root, 16, 1)?;
+            set(&mut root, 36, root_len)?;
+            if playlist_header.len() >= 68 {
+                set(&mut playlist_header, 12, 1)?;
+            } else {
+                playlist_header[14..16].copy_from_slice(&1_u16.to_le_bytes());
+            }
+            playlists.push(playlist);
+            master = Some(0);
+        }
         let stats = stats
             .map(|stats| validate_stats(stats, tracks.len()))
             .transpose()?;
         Ok(Self {
-            root: sd[..root_len].to_vec(),
+            root,
             track_header,
             tracks,
             playlist_header,
